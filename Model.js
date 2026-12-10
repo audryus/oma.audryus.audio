@@ -48,7 +48,7 @@ function rowSnapshot(list) {
 // tr is an optional translate(key, english) from the QML side (I18n.t);
 // without it the English text stands, which is what the Node tests assert.
 function outputVolumeName(volume, muted, tr) {
-  var t = typeof tr === "function" ? tr : function(key, english) { return english }
+  var t = typeof tr === "function" ? tr : function (key, english) { return english }
   if (muted) return t("audio.level.muted", "Muted")
   var p = Math.round(volume * 100)
   if (p === 0) return t("audio.level.silenced", "Silenced")
@@ -89,7 +89,7 @@ function nodeProps(node) {
 
 // tr as in outputVolumeName; only the fallback for a nameless device is UI copy.
 function nodeLabel(node, tr) {
-  var t = typeof tr === "function" ? tr : function(key, english) { return english }
+  var t = typeof tr === "function" ? tr : function (key, english) { return english }
   if (!node) return t("audio.unknownDevice", "Unknown")
   var p = nodeProps(node)
   var nickname = friendlyDeviceLabel(node.nickname || node.nick || p["node.nick"] || p["device.profile.description"] || "")
@@ -115,17 +115,19 @@ function isHeadphones(node) {
 }
 
 function sinkGlyph(node) {
-  if (!node) return "󰓃"
+  if (!node) return ""
   if (isHeadphones(node)) return "󰋋"
+  // The bluez_output.* prefix is the reliable Bluetooth marker; the text can
+  // say neither "bluetooth" nor anything recognizable (AIWA Boombox).
+  if (isBluetoothSinkNode(node)) return "󰓃"
   var p = nodeProps(node)
   var blob = String([
     node.name, node.description, node.nickname,
     p["device.icon-name"] || "",
     p["device.product.name"] || ""
   ].join(" ")).toLowerCase()
-  if (blob.indexOf("bluetooth") !== -1) return "󰂯"
   if (blob.indexOf("hdmi") !== -1 || blob.indexOf("display") !== -1) return "󰍹"
-  return "󰓃"
+  return ""
 }
 
 function sourceGlyph(node) {
@@ -223,7 +225,7 @@ function mprisLabelsFor(players, predicate) {
 
 function matchingMprisStreamLabel(label, players) {
   if (streamLabelIsGeneric(label)) return ""
-  return mprisLabelsFor(players, function(playerLabel) {
+  return mprisLabelsFor(players, function (playerLabel) {
     return streamRepresentsMprisPlayer(label, playerLabel)
   })
 }
@@ -231,7 +233,7 @@ function matchingMprisStreamLabel(label, players) {
 function unmatchedMprisStreamLabel(label, players, streams) {
   if (!streamLabelIsGeneric(label)) return ""
 
-  return mprisLabelsFor(players, function(playerLabel) {
+  return mprisLabelsFor(players, function (playerLabel) {
     var values = Array.isArray(streams) ? streams : []
     for (var i = 0; i < values.length; i++) {
       var stream = values[i]
@@ -245,7 +247,7 @@ function unmatchedMprisStreamLabel(label, players, streams) {
 
 // Matching passes no tr, so a nameless stream compares as English everywhere.
 function streamLabel(node, players, streams, tr) {
-  var t = typeof tr === "function" ? tr : function(key, english) { return english }
+  var t = typeof tr === "function" ? tr : function (key, english) { return english }
   if (!node) return t("audio.stream", "Stream")
   var label = rawStreamLabel(node)
   return friendlyStreamLabel(matchingMprisStreamLabel(label, players)
@@ -261,6 +263,14 @@ function streamRepresentsPlayer(node, player, players, streams) {
   var label = rawStreamLabel(node)
   if (!streamLabelIsGeneric(label)) return streamRepresentsMprisPlayer(label, playerLabel)
   return streamRepresentsMprisPlayer(streamLabel(node, players, streams), playerLabel)
+}
+
+// Bluetooth outputs are named bluez_output.* by the bluez5 PipeWire
+// integration; the name prefix is the only reliable marker, since the
+// description text varies with device, profile, and nickname.
+function isBluetoothSinkNode(node) {
+  if (!node || !node.isSink || node.isStream) return false
+  return String(node.name || "").indexOf("bluez_output.") === 0
 }
 
 // Quickshell types only exact media classes, so a virtual source (an
@@ -312,6 +322,7 @@ if (typeof module !== "undefined") {
     streamLabel: streamLabel,
     streamRepresentsPlayer: streamRepresentsPlayer,
     isUntypedSource: isUntypedSource,
-    availableDevices: availableDevices
+    availableDevices: availableDevices,
+    isBluetoothSinkNode: isBluetoothSinkNode
   }
 }

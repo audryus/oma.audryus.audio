@@ -146,7 +146,10 @@ Panel {
   // come and go: a tuning being applied or removed underneath us, or a DSP sink
   // rerouted to another output, shows up as exactly that.
   onSinkChanged: resolveVolumeSink()
-  onNodesChanged: volumeSinkResolveTimer.restart()
+  onNodesChanged: {
+    volumeSinkResolveTimer.restart()
+    watchBluetoothConnections()
+  }
 
   Connections {
     target: Pipewire.linkGroups
@@ -465,8 +468,14 @@ Panel {
   function outputIcon(volume) {
     // Match the old Waybar pulseaudio glyph set. The Material Design speaker
     // icons render visually smaller in JetBrainsMono Nerd Font.
+    //
+    // Device-type glyphs (headphones, external Bluetooth speaker) win over the
+    // volume-level glyph; everything else keeps the volume-level icon. The
+    // headphone check comes first, so a Bluetooth headset shows as headphones
+    // rather than as a plain speaker.
     if (!sink || !sink.audio) return ""
     if (isHeadphones(sink)) return "󰋋"
+    if (Model.isBluetoothSinkNode(sink)) return "󰓃"
     if (outputMuted) return ""
     var v = volume === undefined ? outputVolume : volume
     if (v >= 0.67) return ""
@@ -704,7 +713,78 @@ Panel {
     onTriggered: root.resolveVolumeSink()
   }
 
-  Component.onCompleted: root.resolveVolumeSink()
+  Component.onCompleted: {
+    root.resolveVolumeSink()
+    // Devices already connected at shell start are recorded, so booting does
+    // not steal the output; only devices that appear afterwards auto-switch.
+    root.bluetoothSeen = root.bluetoothSinkNames()
+  }
+
+  // ---- Bluetooth auto-switch ----
+  // When a Bluetooth headphone or speaker connects, make it the default output
+  // immediately. The seen-list is pruned whenever a node disappears, so a device
+  // that disconnects and reconnects re-triggers the switch. A freshly appeared
+  // node may not be bound yet (no PwNode.audio), so the switch waits on a short
+  // retry timer instead of firing in the binding itself.
+  property var bluetoothSeen: null
+  property string pendingBluetoothSinkName: ""
+  property int pendingBluetoothSinkTries: 0
+
+  function isBluetoothSinkNode(node) {
+    return Model.isBluetoothSinkNode(node)
+  }
+
+  function bluetoothSinkNames() {
+    var names = []
+    for (var i = 0; i < nodes.length; i++)
+      if (isBluetoothSinkNode(nodes[i])) names.push(String(nodes[i].name))
+    return names
+  }
+
+  function watchBluetoothConnections() {
+    if (bluetoothSeen === null) return
+    var names = bluetoothSinkNames()
+    var kept = []
+    for (var i = 0; i < names.length; i++)
+      if (bluetoothSeen.indexOf(names[i]) >= 0) kept.push(names[i])
+    for (var j = 0; j < names.length; j++) {
+      if (kept.indexOf(names[j]) >= 0) continue
+      // A device PipeWire did not have before: remember it (so this does not
+      // re-fire every node change) and switch to it once it is usable.
+      bluetoothSeen = kept.concat([names[j]])
+      if (pendingBluetoothSinkName !== names[j]) {
+        pendingBluetoothSinkName = names[j]
+        pendingBluetoothSinkTries = 0
+        bluetoothAutoSwitchTimer.restart()
+      }
+      return
+    }
+    bluetoothSeen = kept
+  }
+
+  function tryBluetoothAutoSwitch() {
+    if (pendingBluetoothSinkName === "") return
+    if (++pendingBluetoothSinkTries > 20) {
+      pendingBluetoothSinkName = ""
+      return
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || String(n.name || "") !== pendingBluetoothSinkName) continue
+      if (!n.ready || !n.audio) return  // Not bound yet; the timer retries.
+      pendingBluetoothSinkName = ""
+      if (!sink || String(sink.name) !== String(n.name)) setDefaultSink(n)
+      return
+    }
+    pendingBluetoothSinkName = ""  // Vanished before it became usable.
+  }
+
+  Timer {
+    id: bluetoothAutoSwitchTimer
+    interval: 250
+    repeat: true
+    onTriggered: root.tryBluetoothAutoSwitch()
+  }
 
   Timer {
     id: audioModelRefreshTimer
@@ -838,15 +918,38 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(2)
 
-              Text {
-                text: Commons.I18n.t("audio.title")
-                textFormat: Text.PlainText
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.title
-                font.bold: true
-                elide: Text.ElideRight
+              Row {
                 width: parent.width
+                spacing: Style.space(6)
+
+                Text {
+                  id: heroTitle
+                  text: Commons.I18n.t("audio.title")
+                  textFormat: Text.PlainText
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.title
+                  font.bold: true
+                  elide: Text.ElideRight
+                  width: Math.min(implicitWidth,
+                    parent.width - versionTag.implicitWidth - parent.spacing)
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+
+                // Fork marker: keeps this build distinguishable from the
+                // built-in omarchy.audio panel. Keep in sync with the version
+                // in manifest.json.
+                Text {
+                  id: versionTag
+                  text: "v1.0.0 · audryus"
+                  textFormat: Text.PlainText
+                  color: Qt.darker(root.bar.foreground, 1.4)
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  opacity: 0.7
+                  anchors.verticalCenter: parent.verticalCenter
+                }
               }
 
               Text {
