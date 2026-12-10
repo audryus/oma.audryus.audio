@@ -319,7 +319,10 @@ function batteryFractionFrom(value) {
 }
 
 function normalizedLabel(text) {
-  return friendlyDeviceLabel(text).toLowerCase().replace(/\s+/g, " ").trim()
+  // Dropping parentheses also drops the "(BLE)" transport suffix BlueZ
+  // appends to a BLE device's name -- split-identity devices (classic
+  // audio + BLE battery) then normalize to their classic name.
+  return friendlyDeviceLabel(text).toLowerCase().replace(/[()]/g, " ").replace(/\s+/g, " ").trim()
 }
 
 // UPowerDeviceType values (Quickshell.Services.UPower): Headset 17,
@@ -358,6 +361,23 @@ function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
     var btFraction = batteryFractionFrom(d.battery)
     if (btFraction < 0) continue
     return batterySnapshot(friendlyDeviceLabel(d.deviceName || d.name || "") || sinkLabel, btFraction, false, false)
+  }
+
+  // Split-identity Bluetooth devices (classic audio + BLE battery, e.g.
+  // some speakers): the BLE battery device has a different MAC than the
+  // classic sink, so the MAC loop above misses it. Fall back to the
+  // normalized device name, labelled with the sink's own name.
+  for (var b = 0; b < bt.length; b++) {
+    var bd = bt[b]
+    if (!bd || !bd.batteryAvailable) continue
+    var bFraction = batteryFractionFrom(bd.battery)
+    if (bFraction < 0) continue
+    var btName = normalizedLabel(bd.deviceName || bd.name || "")
+    if (btName.length < 3) continue
+    for (var m = 0; m < sinkLabels.length; m++) {
+      if (sinkLabels[m] === btName || sinkLabels[m].indexOf(btName) !== -1 || btName.indexOf(sinkLabels[m]) !== -1)
+        return batterySnapshot(sinkLabel, bFraction, false, false)
+    }
   }
 
   var upower = upowerDevices || []
@@ -402,6 +422,16 @@ function batteryGlyph(battery) {
   if (battery.fullyCharged) return BATTERY_FULL_GLYPH
   var index = Math.max(0, Math.min(9, Math.floor(Number(battery.fraction || 0) * 10)))
   return battery.charging ? BATTERY_CHARGING_GLYPHS[index] : BATTERY_GLYPHS[index]
+}
+
+// Panel label for a battery: the glyph plus the percentage, the way the
+// Bluetooth panel lists a device's level ("<glyph> 87%"). percentText is
+// the already-localized digits; empty shows the glyph alone.
+function batteryLabelText(battery, percentText) {
+  if (!battery) return ""
+  var glyph = batteryGlyph(battery)
+  if (percentText === "" || percentText === null || percentText === undefined) return glyph
+  return glyph + " " + String(percentText) + "%"
 }
 
 function batteryTooltipText(battery, percentText, tr) {
@@ -472,6 +502,7 @@ if (typeof module !== "undefined") {
     batteryFractionFrom: batteryFractionFrom,
     findOutputBattery: findOutputBattery,
     batteryGlyph: batteryGlyph,
+    batteryLabelText: batteryLabelText,
     batteryTooltipText: batteryTooltipText
   }
 }

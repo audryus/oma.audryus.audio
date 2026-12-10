@@ -843,10 +843,10 @@ Panel {
     bar: root.bar
     text: root.outputIcon()
     // Charge of the current output device when it reports one, as the
-    // power widget's battery glyph: the shell's own icon-font levels in
-    // this button's label, widening the one slot (horizontal bars only,
-    // like the power widget's percentage). Hovering shows "<device>: <n>%"
-    // (plus Charging/Fully charged) while a reading exists.
+    // power widget's battery glyph in this button's label, widening the
+    // one slot (horizontal bars only, like the power widget's percentage).
+    // The bar itself stays icons-only: the numeric percentage lives in
+    // the tooltip on hover, and as a reading inside the opened panel.
     labelText: root.outputBattery && !root.vertical ? Model.batteryGlyph(root.outputBattery) : ""
     tooltipText: root.outputBatteryTooltip
     onPressed: function(b) {
@@ -1048,6 +1048,24 @@ Panel {
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
                 opacity: root.outputMuted ? 0.5 : 1.0
+              }
+
+              // The output device's charge, inside the panel (the bar
+              // stays icons-only): the battery glyph and its percentage,
+              // printed the way the Bluetooth panel prints device levels.
+              // Present only while the device reports a battery.
+              Text {
+                id: outputBatteryPercent
+                visible: !!root.outputBattery
+                textFormat: Text.PlainText
+                text: root.outputBattery ? Model.batteryLabelText(root.outputBattery, Commons.I18n.formatNumber(root.outputBattery.percent)) : ""
+                color: Qt.darker(root.bar.foreground, 1.4)
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                anchors.right: outputPercent.left
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
               }
             }
 
