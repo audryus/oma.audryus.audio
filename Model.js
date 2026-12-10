@@ -265,12 +265,154 @@ function streamRepresentsPlayer(node, player, players, streams) {
   return streamRepresentsMprisPlayer(streamLabel(node, players, streams), playerLabel)
 }
 
-// Bluetooth outputs are named bluez_output.* by the bluez5 PipeWire
-// integration; the name prefix is the only reliable marker, since the
-// description text varies with device, profile, and nickname.
+// Bluetooth outputs are named bluez_output.<MAC-with-underscores>.<profile>
+// by the bluez5 PipeWire integration; the name prefix is the only reliable
+// marker, since the description text varies with device, profile, and nickname.
 function isBluetoothSinkNode(node) {
   if (!node || !node.isSink || node.isStream) return false
   return String(node.name || "").indexOf("bluez_output.") === 0
+}
+
+// ---- Output battery (headphone charge in the bar) ----
+// A device can only show a charge when it reports one. Bluetooth devices
+// carry BlueZ's Battery Percentage (Quickshell.Bluetooth `batteryAvailable`/
+// `battery`), and UPower mirrors any battery it knows about as a headset/
+// headphones device -- most Bluetooth headphones appear in both, USB
+// headsets only in UPower. A sink with no match in either place (wired
+// output, a speaker that reports no battery) yields null and the bar
+// widget stays hidden. Matching a Bluetooth sink to its battery device is
+// by MAC address, carved out of the sink name / UPower native path; the
+// model-name match is only a fallback for non-Bluetooth (e.g. USB) sinks.
+// Nothing here reads node.properties, so these are safe in bindings.
+
+function macKey(value) {
+  var key = String(value || "").toUpperCase().replace(/[^0-9A-F]/g, "")
+  return key.length === 12 ? key : ""
+}
+
+function macFromBluezAudioName(name) {
+  var text = String(name || "")
+  var prefixes = ["bluez_output.", "bluez_input."]
+  for (var i = 0; i < prefixes.length; i++) {
+    if (text.indexOf(prefixes[i]) === 0)
+      return macKey(text.slice(prefixes[i].length).split(".")[0])
+  }
+  return ""
+}
+
+// UPower's native path for a Bluetooth device: /org/bluez/hci0/dev_<MAC>.
+function macFromNativePath(path) {
+  var text = String(path || "")
+  var idx = text.indexOf("dev_")
+  if (idx < 0) return ""
+  return macKey(text.slice(idx + 4).split("/")[0])
+}
+
+// Quickshell reports a fraction (0..1); the raw D-Bus percentage is 0..100.
+// Accept either so a plain object in a test, or a future API change, still
+// reads correctly. -1 means "no reading".
+function batteryFractionFrom(value) {
+  var p = Number(value)
+  if (!isFinite(p)) return -1
+  if (p > 1) p = p / 100
+  return Math.max(0, Math.min(1, p))
+}
+
+function normalizedLabel(text) {
+  return friendlyDeviceLabel(text).toLowerCase().replace(/\s+/g, " ").trim()
+}
+
+// UPowerDeviceType values (Quickshell.Services.UPower): Headset 17,
+// Speakers 18, Headphones 19, OtherAudio 21, BluetoothGeneric 28.
+function upowerTypeIsAudioBattery(type) {
+  if (typeof type === "number")
+    return type === 17 || type === 18 || type === 19 || type === 21 || type === 28
+  var name = String(type || "").toLowerCase()
+  return name === "headset" || name === "headphones" || name === "speakers"
+    || name === "otheraudio" || name === "bluetoothgeneric"
+}
+
+function batterySnapshot(label, fraction, charging, fullyCharged) {
+  return {
+    label: label,
+    fraction: fraction,
+    percent: Math.round(fraction * 100),
+    charging: !!charging,
+    fullyCharged: !!fullyCharged
+  }
+}
+
+// Find the battery reading for the device behind `sink`, or null when the
+// device reports none. Devices are raw QML objects in the panel and plain
+// objects in tests; only the documented fields are read.
+function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
+  if (!sink) return null
+  var mac = macFromBluezAudioName(sink.name)
+  var sinkLabel = friendlyDeviceLabel(sink.nickname || sink.description || sink.name || "")
+  var sinkLabels = [sink.description, sink.nickname].map(normalizedLabel).filter(function (l) { return l !== "" })
+
+  var bt = bluetoothDevices || []
+  for (var i = 0; i < bt.length; i++) {
+    var d = bt[i]
+    if (!d || !d.batteryAvailable || !mac || macKey(d.address) !== mac) continue
+    var btFraction = batteryFractionFrom(d.battery)
+    if (btFraction < 0) continue
+    return batterySnapshot(friendlyDeviceLabel(d.deviceName || d.name || "") || sinkLabel, btFraction, false, false)
+  }
+
+  var upower = upowerDevices || []
+  var nameMatch = null
+  for (var j = 0; j < upower.length; j++) {
+    var u = upower[j]
+    if (!u || u.isPresent === false || u.ready === false) continue
+    var fraction = batteryFractionFrom(u.percentage)
+    if (fraction < 0) continue
+    var charging = u.state === 1 || u.state === "Charging"
+    var fullyCharged = u.state === 4 || u.state === "FullyCharged"
+    var label = friendlyDeviceLabel(u.model || "") || sinkLabel
+    if (mac && macFromNativePath(u.nativePath) === mac)
+      return batterySnapshot(label, fraction, charging, fullyCharged)
+    if (!nameMatch && upowerTypeIsAudioBattery(u.type)) {
+      var model = normalizedLabel(u.model || "")
+      if (model.length < 3) continue
+      for (var k = 0; k < sinkLabels.length; k++) {
+        if (sinkLabels[k] === model || sinkLabels[k].indexOf(model) !== -1 || model.indexOf(sinkLabels[k]) !== -1) {
+          nameMatch = batterySnapshot(label, fraction, charging, fullyCharged)
+          break
+        }
+      }
+    }
+  }
+  return nameMatch
+}
+
+// tr as in outputVolumeName; percentText arrives pre-formatted by the caller
+// (I18n.formatNumber) so locale digits and separators stay the caller's job.
+// The shell's battery glyphs (same Nerd Font set the power widget's
+// batteryIcon() picks from, in panels/power/Model.js): ten outline levels,
+// ten charging levels with a bolt, and one for fully charged. Rendered as
+// the volume button's labelText, so the charge is drawn by the bar's own
+// icon font inside the same slot -- no second widget, no hand-drawn bar.
+var BATTERY_GLYPHS = ["\u{F007A}", "\u{F007B}", "\u{F007C}", "\u{F007D}", "\u{F007E}", "\u{F007F}", "\u{F0080}", "\u{F0081}", "\u{F0082}", "\u{F0079}"]
+var BATTERY_CHARGING_GLYPHS = ["\u{F089C}", "\u{F0086}", "\u{F0087}", "\u{F0088}", "\u{F089D}", "\u{F0089}", "\u{F089E}", "\u{F008A}", "\u{F008B}", "\u{F0085}"]
+var BATTERY_FULL_GLYPH = "\u{F0085}"
+
+function batteryGlyph(battery) {
+  if (!battery) return ""
+  if (battery.fullyCharged) return BATTERY_FULL_GLYPH
+  var index = Math.max(0, Math.min(9, Math.floor(Number(battery.fraction || 0) * 10)))
+  return battery.charging ? BATTERY_CHARGING_GLYPHS[index] : BATTERY_GLYPHS[index]
+}
+
+function batteryTooltipText(battery, percentText, tr) {
+  var t = typeof tr === "function" ? tr : function (key, english) { return english }
+  if (!battery) return ""
+  var text = t("audio.batteryLevel", "%1: %2%")
+    .split("%1").join(String(battery.label || ""))
+    .split("%2").join(String(percentText))
+  if (battery.charging) text += " (" + t("audio.batteryCharging", "Charging") + ")"
+  else if (battery.fullyCharged) text += " (" + t("audio.batteryFullyCharged", "Fully charged") + ")"
+  return text
 }
 
 // Quickshell types only exact media classes, so a virtual source (an
@@ -323,6 +465,13 @@ if (typeof module !== "undefined") {
     streamRepresentsPlayer: streamRepresentsPlayer,
     isUntypedSource: isUntypedSource,
     availableDevices: availableDevices,
-    isBluetoothSinkNode: isBluetoothSinkNode
+    isBluetoothSinkNode: isBluetoothSinkNode,
+    macKey: macKey,
+    macFromBluezAudioName: macFromBluezAudioName,
+    macFromNativePath: macFromNativePath,
+    batteryFractionFrom: batteryFractionFrom,
+    findOutputBattery: findOutputBattery,
+    batteryGlyph: batteryGlyph,
+    batteryTooltipText: batteryTooltipText
   }
 }

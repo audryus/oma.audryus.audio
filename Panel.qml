@@ -1,9 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Bluetooth
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
+import Quickshell.Services.UPower
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -191,6 +193,34 @@ Panel {
 
   readonly property real outputVolume: volumeSink && volumeSink.audio ? volumeSink.audio.volume : 0
   readonly property bool outputMuted: volumeSink && volumeSink.audio ? volumeSink.audio.muted : false
+
+  // Charge of the device behind the current output -- volumeSink, so a
+  // DSP-fronted headphone still counts (snapshotted into batterySink) --
+  // matched by Model.findOutputBattery:
+  // Bluetooth by MAC, then UPower by MAC or model name. Null when that
+  // device reports no battery -- wired output, or a Bluetooth device
+  // without Battery Percentage -- and the bar then shows nothing extra.
+  // Both sources are native Quickshell services that push change signals,
+  // so this needs no process, polling, or script. Reading sink.name /
+  // description only -- never node.properties -- keeps it binding-safe.
+  readonly property var bluetoothDevices: Bluetooth.devices ? Bluetooth.devices.values : []
+  readonly property var upowerDevices: UPower.devices ? UPower.devices.values : []
+  // Same device, snapshotted as plain strings from onVolumeSinkChanged
+  // below: reading volumeSink directly in the outputBattery binding loops
+  // (volumeSink <- volumeSinkName <- resolveVolumeSink() <- onSinkChanged),
+  // which QML reports as a binding loop on volumeSink at startup.
+  property var batterySink: null
+  function refreshBatterySink() {
+    batterySink = volumeSink ? {
+      name: String(volumeSink.name || ""),
+      description: String(volumeSink.description || ""),
+      nickname: String(volumeSink.nickname || "")
+    } : null
+  }
+  onVolumeSinkChanged: refreshBatterySink()
+  readonly property var outputBattery: Model.findOutputBattery(bluetoothDevices, upowerDevices, batterySink || sink)
+  readonly property string outputBatteryTooltip: Model.batteryTooltipText(
+    outputBattery, Commons.I18n.formatNumber(outputBattery ? outputBattery.percent : 0), Commons.I18n.t)
   // A virtual source is untyped in Quickshell (see Model.isUntypedSource), so
   // its volume and mute go through wpctl (UntypedInput), and the panel shows no
   // level meter for it: Quickshell's peak monitor takes typed nodes only.
@@ -510,6 +540,15 @@ Panel {
     }))
   }
 
+  function wheelOutputVolume(delta) {
+    if (!hasOutput) return
+    var wheel = Util.wheelSteps(wheelAccumulator, delta)
+    wheelAccumulator = wheel.remainder
+    if (wheel.steps === 0) return
+    var volume = setOutputVolume(outputVolume + wheel.steps * 0.05)
+    showVolumeOsd(volume)
+  }
+
   function setInputVolume(v) {
     if (inputViaWpctl) {
       UntypedInput.setVolume(v)
@@ -644,6 +683,9 @@ Panel {
     return Model.streamRepresentsPlayer(node, player, mprisPlayers, audioStreams)
   }
 
+  // The battery glyph rides in the volume button's own slot as its label
+  // (see button below), widening that one slot only while a battery
+  // reading exists -- the widget stays a single bar item.
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -715,6 +757,7 @@ Panel {
 
   Component.onCompleted: {
     root.resolveVolumeSink()
+    root.refreshBatterySink()
     // Devices already connected at shell start are recorded, so booting does
     // not steal the output; only devices that appear afterwards auto-switch.
     root.bluetoothSeen = root.bluetoothSinkNames()
@@ -795,22 +838,23 @@ Panel {
 
   BarIconButton {
     id: button
-    anchors.fill: parent
+    width: implicitWidth
+    height: implicitHeight
     bar: root.bar
     text: root.outputIcon()
+    // Charge of the current output device when it reports one, as the
+    // power widget's battery glyph: the shell's own icon-font levels in
+    // this button's label, widening the one slot (horizontal bars only,
+    // like the power widget's percentage). Hovering shows "<device>: <n>%"
+    // (plus Charging/Fully charged) while a reading exists.
+    labelText: root.outputBattery && !root.vertical ? Model.batteryGlyph(root.outputBattery) : ""
+    tooltipText: root.outputBatteryTooltip
     onPressed: function(b) {
       if (b === Qt.RightButton) root.toggleAllMuted()
       else root.toggle()
     }
 
-    onWheelMoved: function(delta) {
-      if (!root.hasOutput) return
-      var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
-      root.wheelAccumulator = wheel.remainder
-      if (wheel.steps === 0) return
-      var volume = root.setOutputVolume(root.outputVolume + wheel.steps * 0.05)
-      root.showVolumeOsd(volume)
-    }
+    onWheelMoved: function(delta) { root.wheelOutputVolume(delta) }
   }
 
   KeyboardPanel {
