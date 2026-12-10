@@ -1,0 +1,73 @@
+# Pull request to trunk (and every push to trunk): Model.js behavior tests,
+# plus the plugin checks that would otherwise only fail on a user's machine.
+# The Omarchy validator and Quickshell aren't available on GitHub runners, so
+# QML is checked locally with `make run` / `make validate`.
+name: CI
+
+on:
+  pull_request:
+    branches: [trunk]
+  push:
+    branches: [trunk]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node ships with the runner image; the tests need nothing else.
+      - name: Model.js behavior tests
+        run: make test
+
+  plugin:
+    name: Plugin checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: manifest.json is valid
+        run: |
+          jq -e '
+            .id == "audryus.audio"
+            and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            and .entryPoints.barWidget == "Panel.qml"
+            and .omarchy.clonedFrom == "omarchy.audio"
+          ' manifest.json >/dev/null || {
+            echo "::error file=manifest.json::id, semver version, barWidget entry point or clonedFrom is wrong"
+            exit 1
+          }
+
+      # The shell routes Super+Ctrl+A, the microphone widget and the volume OSD
+      # to this clone through these ids; renaming them silently breaks all three.
+      - name: Panel keeps the built-in ids
+        run: |
+          for prop in moduleName ipcTarget; do
+            grep -Eq "^  $prop: \"omarchy\.audio\"$" Panel.qml || {
+              echo "::error file=Panel.qml::$prop must stay \"omarchy.audio\" (see CLAUDE.md)"
+              exit 1
+            }
+          done
+
+      # The plugin validator rejects symlinks, so `omarchy plugin add` would
+      # refuse the repo (make links creates them for editors).
+      - name: No symlinks committed
+        run: |
+          links=$(git ls-files -s | awk '$1 == "120000" { print $4 }')
+          if [ -n "$links" ]; then
+            echo "::error::Symlinks committed (run make unlinks): $links"
+            exit 1
+          fi
+
+      - name: Model.js parses
+        run: node --check Model.js
