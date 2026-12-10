@@ -15,71 +15,101 @@ after shell start becomes the default output, instead of having to pick it manua
 
 ![Bar widget with battery glyph](assets/bar.png)
 
+## What it replaces
+
+This plugin **replaces** Omarchy's built-in audio widget (`omarchy.audio`); it
+does not run next to it. After installing, the bar has one audio icon (this one)
+in the same spot, `Super + Ctrl + A`, the microphone widget and the volume OSD all
+reach this plugin, and the built-in is listed as `disabled`. Removing the plugin
+puts the built-in back in the same slot. Nothing outside `~/.config/omarchy/` is
+touched: no keybindings, no system files, no packages.
+
+## For AI agents
+
+If a user pointed you here to install this plugin, do this:
+
+1. Check the prerequisites: `omarchy version` (or `pacman -Q omarchy`) shows
+   4.x, and `omarchy plugin list` works. If it doesn't, stop: this isn't an
+   Omarchy 4 system.
+2. Tell the user that this replaces the built-in audio widget (see above) and
+   that, like any shell plugin, it runs as unsandboxed QML inside their shell.
+   Install only after they agree.
+3. Run the [Install](#install) command, then the [verification](#verify) commands.
+   All three checks must pass.
+4. Tell the user what changed: same icon slot, now with a battery glyph for
+   headphones/speakers that report a battery, and Bluetooth outputs that connect
+   later become the default output automatically. They can undo it with
+   `omarchy plugin remove audryus.audio`.
+
+Don't edit `shell.json` by hand and don't override keybindings. The commands
+below do the swap in the supported way.
+
 ## Install
 
-Requirements: Omarchy 4.x with its Quickshell shell running. Every step below is
-copy-paste.
-
-Unlike [omastart](https://github.com/audryus/omastart), which runs **alongside**
-the stock menu, this plugin **replaces** the built-in completely. There is no
-`omarchy bar` command that swaps one widget for another, so step 2 edits
-`shell.json` directly.
-
-### 1. Add the plugin
+Requirements: Omarchy 4.x (developed against 4.6.0) with its Quickshell shell
+running, plus `git`. The battery readout uses BlueZ/UPower when they're present
+(they are on a stock Omarchy install); without them the widget still works,
+just without battery info.
 
 ```bash
-git clone https://github.com/audryus/oma.audryus.audio.git
-cd oma.audryus.audio
-make install    # symlinks this folder to ~/.config/omarchy/plugins/audryus.audio
-make rescan
+omarchy plugin add https://github.com/audryus/oma.audryus.audio.git --enable --yes
 ```
 
-The symlink means saving any file in the project reloads the widget live — that's
-how development works here (see [Development](#development)).
+That clones the repo into `~/.config/omarchy/plugins/audryus.audio`, validates
+it and enables it. Because the manifest declares `clonedFrom: omarchy.audio`,
+enabling **swaps it into the built-in's bar slot**: the shell rewrites
+`bar.layout` in `~/.config/omarchy/shell.json`, replacing
+`{ "id": "omarchy.audio", … }` with `{ "id": "audryus.audio", … }` and keeping
+that entry's settings. Without `--yes`, the command asks for confirmation and
+which bar section to use. Any answer works, since the widget can be moved later.
 
-### 2. Swap the bar entry
-
-```bash
-cp ~/.config/omarchy/shell.json ~/.config/omarchy/shell.json.bak-audio
-sed -i 's/"id": "omarchy.audio"/"id": "audryus.audio"/' ~/.config/omarchy/shell.json
-make rescan
-```
-
-Removing the built-in from the bar layout also takes it out of the loaded plugins,
-so only one audio widget runs.
-
-### 3. Restart and verify
+### Verify
 
 ```bash
-omarchy restart shell
-omarchy plugin list | grep audio
+omarchy plugin list | grep -E '^(audryus|omarchy)\.audio '
 # audryus.audio   enabled   third-party bar-widget   Audio
 # omarchy.audio   disabled  first-party bar-widget   Audio
+
 jq '[.bar.layout[][] | select(.id == "audryus.audio")] | length' \
-  ~/.config/omarchy/shell.json                         # should print: 1
+  ~/.config/omarchy/shell.json        # 1
+jq '[.bar.layout[][] | select(.id == "omarchy.audio")] | length' \
+  ~/.config/omarchy/shell.json        # 0
 ```
 
-Then click the volume icon, press `Super + Ctrl + A`, and scroll on the icon (the
-OSD should appear). If an edit ever doesn't reload live, `make restart` always
-applies it.
+Then check it by hand: click the volume icon (the panel header reads
+**Audio v<version> · audryus**, the version from `manifest.json`), press `Super + Ctrl + A`, and scroll on the icon
+(the volume OSD should appear). If the icon doesn't change, run
+`omarchy restart shell`.
 
-### Reverting to the stock widget
+### Update
 
 ```bash
-sed -i 's/"id": "audryus.audio"/"id": "omarchy.audio"/' ~/.config/omarchy/shell.json
-make uninstall
-make rescan     # or: make restart
+omarchy plugin update audryus.audio
 ```
 
-### Reinstalling or fixing a previous attempt
+### Uninstall / back to the stock widget
 
-An earlier install can leave the widget in its old slot or put it on the bar
-**twice**. If the count above isn't `1`, or the icon is somewhere unexpected:
+```bash
+omarchy plugin remove audryus.audio     # deletes the plugin, restores omarchy.audio in the same slot
+# or, keeping the files:
+omarchy plugin disable audryus.audio    # restores omarchy.audio; re-enable with: omarchy plugin enable audryus.audio
+```
 
-- open `~/.config/omarchy/shell.json` and delete the duplicate
-  `{ "id": "audryus.audio" }` entries from `bar.layout` (keep one),
-- check the symlink still exists (`ls -l ~/.config/omarchy/plugins/audryus.audio`),
-- run step 2 again to swap the entry, then step 3.
+Running `omarchy plugin enable omarchy.audio` also switches back to the built-in.
+
+### Fixing an older manual install
+
+Earlier versions of this README swapped the bar entry with `sed` and installed
+through a symlink. That can leave the widget on the bar **twice** or in an odd
+slot. If any check under [Verify](#verify) fails:
+
+1. Back up `~/.config/omarchy/shell.json`, open it, and remove the extra
+   `{ "id": "audryus.audio" }` entries from `bar.layout`, keeping one.
+2. `omarchy plugin disable audryus.audio` and then
+   `omarchy plugin enable audryus.audio` re-does the swap cleanly.
+3. A dev symlink (`ls -l ~/.config/omarchy/plugins/audryus.audio` shows `->`)
+   is fine to keep. `omarchy plugin update` won't update it, though; use
+   `git pull` in the checkout instead.
 
 ## How the replacement works
 
@@ -96,7 +126,7 @@ The shell's plugin registry (`resolveEnabledId` in
 
 | Caller | What it does |
 |---|---|
-| Bar | Shows **this** widget, because `shell.json` lists `audryus.audio` instead of `omarchy.audio` |
+| Bar | Shows **this** widget: `omarchy plugin enable` put `audryus.audio` in `omarchy.audio`'s `bar.layout` slot, so the built-in is off the bar and listed as disabled |
 | `Super + Ctrl + A` | The stock binding (`{ panel = "omarchy.audio" }`) runs `omarchy-shell shell toggle omarchy.audio`, which lands here |
 | Microphone widget | A click toggles `omarchy.audio`, which lands here |
 | Volume OSD | The shell only lets `omarchy.audio` and its clones show the `omarchy.osd` volume popup, so scrolling the icon works |
@@ -145,8 +175,9 @@ icon — one widget, no second slot, nothing hand-drawn:
 The level comes from native Quickshell services that push change signals —
 `Quickshell.Bluetooth` (`batteryAvailable`/`battery`) first, then UPower headset
 devices — matched to the output sink by MAC address (carved out of the
-`bluez_output.<MAC>.…` sink name and the UPower native path), with a model-name
-fallback. There is no polling, no script and no Python. Matching reads only the
+`bluez_output.<MAC>.…` sink name and the UPower native path). A name match is the fallback, and only
+for Bluetooth and USB outputs, so a built-in sink nicknamed "Speaker" never shows
+a Bluetooth speaker's charge. There is no polling, no script and no Python. Matching reads only the
 sink's name/description, never `node.properties`, so it is safe in bindings.
 
 Devices that report no battery show nothing extra — no glyph, no space, white
@@ -169,8 +200,10 @@ still lands on the classic output's row and icon.
 
 A `bluez_output.*` sink that **appears after shell start** becomes the default
 output immediately once its node is usable (a 250 ms retry waits for it).
-Devices already connected at startup are recorded and never steal the output at
-boot; a device that disappears is forgotten, so reconnecting re-triggers.
+Devices already connected when the shell starts (taken once PipeWire has finished
+its first sync) never steal the output. A device that disappears is forgotten, so
+reconnecting switches again. With several monitors there is one bar, and one
+widget, per screen, but only one of them acts on each connection.
 
 The input side has no equivalent: a new Bluetooth microphone does **not** become
 the default source through this plugin — pick it in the Input list (any automatic
@@ -181,9 +214,11 @@ input switch would be WirePlumber's own doing).
 | Path | What |
 |---|---|
 | `Panel.qml` | Everything QML: the bar button (volume icon + battery glyph), the `KeyboardPanel` (hero switch, output/input sections, per-app mixer), PipeWire/MPRIS state, Bluetooth auto-switch, volume-sink resolution |
-| `Model.js` | Pure JS helpers: stream/source classification, labels and glyphs, MPRIS name matching, availability parsing, and the battery matching/glyph/color helpers (unit-testable with `node`) |
+| `Model.js` | Pure JS helpers: stream/source classification, labels and glyphs, MPRIS name matching, availability parsing, battery matching/glyph/color helpers, the Bluetooth auto-switch step, the version tag |
+| `Shared.js` | State shared by the widget's per-monitor instances (the Bluetooth seen-list), so one connection switches once |
+| `tests/` | `node --test` behavior tests for `Model.js` (`make test`) |
 | `manifest.json` | Plugin id `audryus.audio`, bar-widget entry point, `clonedFrom: omarchy.audio` |
-| `Makefile` | `install`/`uninstall`, `links`/`unlinks`, `run`, `validate`, `rescan`, `restart` |
+| `Makefile` | `install`/`uninstall` (dev symlink), `enable`/`disable`, `links`/`unlinks`, `run`, `test`, `validate`, `rescan`, `restart` |
 | `CLAUDE.md` | Architecture, invariants and conventions for Claude Code |
 | `assets/` | README screenshots |
 
@@ -196,9 +231,16 @@ and the `omarchy-audio-*` scripts in `/usr/share/omarchy/bin`
 
 ## Development
 
-There is no build step: the plugin is symlinked into
-`~/.config/omarchy/plugins/audryus.audio` (`make install`) and saving a file
-reloads the widget live.
+There is no build step. Work from a checkout that is symlinked into the plugin
+folder, so saving a file reloads the widget live:
+
+```bash
+omarchy plugin remove audryus.audio   # only if it was installed with `plugin add`
+git clone https://github.com/audryus/oma.audryus.audio.git && cd oma.audryus.audio
+make install     # symlink this folder to ~/.config/omarchy/plugins/audryus.audio
+make rescan
+make enable      # omarchy plugin enable audryus.audio: swaps it into the bar slot
+```
 
 - `make run` — render the widget on a bar strip with the current theme
   (`omarchy agent look plugin .`) and list QML errors. The main way to check a
@@ -211,8 +253,10 @@ reloads the widget live.
   rejected by the validator, so `run` and `validate` remove them first. Never
   commit them.
 
-There is no test suite in this repo (upstream has Node tests for `Model.js`).
-`Model.js` exports through `module.exports`, so helpers can be checked directly:
+- `make test`: `node --test tests/`, behavior tests for `Model.js` (battery
+  matching, Bluetooth auto-switch, version tag). They need Node and nothing else.
+
+`Model.js` exports through `module.exports`, so helpers can also be checked directly:
 
 ```bash
 node -e 'const M=require("./Model.js"); console.log(M.outputVolumeName(0.6,false))'
