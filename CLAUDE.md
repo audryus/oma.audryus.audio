@@ -16,7 +16,7 @@ There is no build step. The plugin is symlinked into `~/.config/omarchy/plugins/
 - `make enable` / `make disable`: `omarchy plugin enable|disable audryus.audio`. Enable swaps the clone into `omarchy.audio`'s bar slot; disable restores the built-in. For users, the supported install is `omarchy plugin add <repo-url> --enable`. Never tell anyone to `sed` `shell.json`.
 - `make links` / `make unlinks`: dev-only symlinks (`Commons`, `Ui`, `qs/shell`) so an editor resolves `import qs.Commons` / `qs.Ui`. They're git-ignored and rejected by the validator, so `run` and `validate` remove them first. Never commit them.
 
-`make test` runs `node --test tests/` against `Model.js`. Test behavior a user would notice (wrong battery, a switch that should or shouldn't happen), not styling or structure. `Model.js` exports through `module.exports`, so you can also check helpers directly, e.g. `node -e 'const M=require("./Model.js"); console.log(M.outputVolumeName(0.6,false))'`.
+`make test` runs `node --test tests/*.test.js` against `Model.js`. Test behavior a user would notice (wrong battery, a switch that should or shouldn't happen), not styling or structure. `Model.js` exports through `module.exports`, so you can also check helpers directly, e.g. `node -e 'const M=require("./Model.js"); console.log(M.outputVolumeName(0.6,false))'`.
 
 ## Architecture
 
