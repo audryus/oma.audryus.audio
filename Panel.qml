@@ -846,7 +846,7 @@ Panel {
     // power widget's battery glyph in this button's label, widening the
     // one slot (horizontal bars only, like the power widget's percentage).
     // The bar itself stays icons-only: the numeric percentage lives in
-    // the tooltip on hover, and as a reading inside the opened panel.
+    // the tooltip on hover, and on the device's row inside the panel.
     labelText: root.outputBattery && !root.vertical ? Model.batteryGlyph(root.outputBattery) : ""
     tooltipText: root.outputBatteryTooltip
     onPressed: function(b) {
@@ -1048,24 +1048,6 @@ Panel {
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
                 opacity: root.outputMuted ? 0.5 : 1.0
-              }
-
-              // The output device's charge, inside the panel (the bar
-              // stays icons-only): the battery glyph and its percentage,
-              // printed the way the Bluetooth panel prints device levels.
-              // Present only while the device reports a battery.
-              Text {
-                id: outputBatteryPercent
-                visible: !!root.outputBattery
-                textFormat: Text.PlainText
-                text: root.outputBattery ? Model.batteryLabelText(root.outputBattery, Commons.I18n.formatNumber(root.outputBattery.percent)) : ""
-                color: Qt.darker(root.bar.foreground, 1.4)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
-                font.bold: true
-                anchors.right: outputPercent.left
-                anchors.rightMargin: Style.space(12)
-                anchors.verticalCenter: parent.verticalCenter
               }
             }
 
@@ -1278,6 +1260,14 @@ Panel {
     required property int rowIndex
 
     readonly property bool isActive: root.sink && node && root.sink.id === node.id
+    // This row device's charge when it reports one, matched exactly like
+    // the bar's output battery (Bluetooth/UPower, by MAC with a name
+    // fallback) but per row, from the node's name/description only.
+    readonly property var battery: node ? Model.findOutputBattery(root.bluetoothDevices, root.upowerDevices, {
+      name: String(node.name || ""),
+      description: String(node.description || ""),
+      nickname: String(node.nickname || "")
+    }) : null
     hasCursor: root.cursorActive && root.focusSection === "output" && root.selectedIndex === rowIndex
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(sinkRow)
     current: isActive
@@ -1315,6 +1305,22 @@ Panel {
         font.bold: sinkRow.isActive
         elide: Text.ElideRight
         width: parent.width - Style.space(22) - Style.space(8)
+          - (sinkRow.battery ? batteryPercent.implicitWidth + Style.space(8) : 0)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      // The device's battery level, on its row the way the Bluetooth
+      // panel prints levels in its device list. Absent (and the name
+      // keeps the full width) while the device reports no battery.
+      Text {
+        id: batteryPercent
+        visible: sinkRow.battery !== null
+        textFormat: Text.PlainText
+        text: sinkRow.battery ? Model.batteryLabelText(sinkRow.battery, Commons.I18n.formatNumber(sinkRow.battery.percent)) : ""
+        color: Qt.darker(root.bar.foreground, 1.4)
+        font.family: root.bar.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
         anchors.verticalCenter: parent.verticalCenter
       }
     }
