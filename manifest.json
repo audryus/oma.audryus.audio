@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "audryus.audio",
+  "name": "Audio",
+  "version": "1.0.0",
+  "author": "audryus",
+  "description": "Volume slider, output picker, per-app mixer (fork of omarchy.audio)",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Audio",
+    "description": "Volume slider, output picker, per-app mixer (fork of omarchy.audio)",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.audio"
+  }
+}
