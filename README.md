@@ -253,7 +253,7 @@ make enable      # omarchy plugin enable audryus.audio: swaps it into the bar sl
   rejected by the validator, so `run` and `validate` remove them first. Never
   commit them.
 
-- `make test`: `node --test tests/`, behavior tests for `Model.js` (battery
+- `make test`: `node --test tests/*.test.js`, behavior tests for `Model.js` (battery
   matching, Bluetooth auto-switch, version tag). They need Node and nothing else.
 
 `Model.js` exports through `module.exports`, so helpers can also be checked directly:

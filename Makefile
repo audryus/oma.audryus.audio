@@ -41,7 +41,7 @@ run: unlinks
 	omarchy agent look plugin .
 
 test:
-	node --test tests/
+	node --test tests/*.test.js
 
 validate: unlinks
 	omarchy plugin validate .
