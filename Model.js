@@ -273,6 +273,33 @@ function isBluetoothSinkNode(node) {
   return String(node.name || "").indexOf("bluez_output.") === 0
 }
 
+// One step of the Bluetooth auto-switch: given the sink names already seen
+// and the Bluetooth sink names present now, drop the ones that are gone (so a
+// reconnect counts as new again) and pick at most one newcomer. `seen` null
+// means the baseline was never taken: nothing is new then.
+function bluetoothSinkStep(seen, names) {
+  var current = Array.isArray(names) ? names : []
+  if (!Array.isArray(seen)) return { seen: null, added: "" }
+  var kept = []
+  for (var i = 0; i < current.length; i++)
+    if (seen.indexOf(current[i]) >= 0 && kept.indexOf(current[i]) < 0) kept.push(current[i])
+  for (var j = 0; j < current.length; j++) {
+    if (kept.indexOf(current[j]) >= 0) continue
+    return { seen: kept.concat([current[j]]), added: current[j] }
+  }
+  return { seen: kept, added: "" }
+}
+
+// The fork's tag in the panel header, from manifest.json's text, so the
+// shown version can't drift from the released one. Empty on bad input.
+function versionTagFromManifest(text) {
+  var manifest
+  try { manifest = JSON.parse(String(text || "")) } catch (e) { return "" }
+  if (!manifest || !manifest.version) return ""
+  var tag = "v" + String(manifest.version)
+  return manifest.author ? tag + " · " + String(manifest.author) : tag
+}
+
 // ---- Output battery (headphone charge in the bar) ----
 // A device can only show a charge when it reports one. Bluetooth devices
 // carry BlueZ's Battery Percentage (Quickshell.Bluetooth `batteryAvailable`/
@@ -319,10 +346,24 @@ function batteryFractionFrom(value) {
 }
 
 function normalizedLabel(text) {
-  // Dropping parentheses also drops the "(BLE)" transport suffix BlueZ
-  // appends to a BLE device's name -- split-identity devices (classic
-  // audio + BLE battery) then normalize to their classic name.
-  return friendlyDeviceLabel(text).toLowerCase().replace(/[()]/g, " ").replace(/\s+/g, " ").trim()
+  // Drops the "(BLE)" transport suffix BlueZ appends to a BLE device's
+  // name, so split-identity devices (classic audio + BLE battery)
+  // normalize to their classic name, then folds case and spacing.
+  return friendlyDeviceLabel(text).replace(/\(\s*BLE\s*\)/gi, " ")
+    .toLowerCase().replace(/[()]/g, " ").replace(/\s+/g, " ").trim()
+}
+
+// Name matching is a fallback for devices that really carry a battery:
+// Bluetooth and USB outputs. A built-in or HDMI sink can be nicknamed
+// "Speaker" or "Headphones" (SOF/SoundWire laptops do this), which would
+// otherwise pick up any Bluetooth speaker's or headphone's charge.
+function sinkMayHaveBattery(sink) {
+  var name = String(sink && sink.name || "")
+  return name.indexOf("bluez_output.") === 0 || name.indexOf(".usb-") !== -1 || name.indexOf("usb-") === 0
+}
+
+function labelsMatch(a, b) {
+  return a === b || a.indexOf(b) !== -1 || b.indexOf(a) !== -1
 }
 
 // UPowerDeviceType values (Quickshell.Services.UPower): Headset 17,
@@ -352,7 +393,8 @@ function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
   if (!sink) return null
   var mac = macFromBluezAudioName(sink.name)
   var sinkLabel = friendlyDeviceLabel(sink.nickname || sink.description || sink.name || "")
-  var sinkLabels = [sink.description, sink.nickname].map(normalizedLabel).filter(function (l) { return l !== "" })
+  var sinkLabels = [sink.description, sink.nickname].map(normalizedLabel).filter(function (l) { return l.length >= 3 })
+  var nameMatchAllowed = sinkMayHaveBattery(sink)
 
   var bt = bluetoothDevices || []
   for (var i = 0; i < bt.length; i++) {
@@ -366,8 +408,9 @@ function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
   // Split-identity Bluetooth devices (classic audio + BLE battery, e.g.
   // some speakers): the BLE battery device has a different MAC than the
   // classic sink, so the MAC loop above misses it. Fall back to the
-  // normalized device name, labelled with the sink's own name.
-  for (var b = 0; b < bt.length; b++) {
+  // normalized device name, labelled with the sink's own name. Only for
+  // a Bluetooth sink: that is the only case a split identity explains.
+  for (var b = 0; mac && b < bt.length; b++) {
     var bd = bt[b]
     if (!bd || !bd.batteryAvailable) continue
     var bFraction = batteryFractionFrom(bd.battery)
@@ -375,7 +418,7 @@ function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
     var btName = normalizedLabel(bd.deviceName || bd.name || "")
     if (btName.length < 3) continue
     for (var m = 0; m < sinkLabels.length; m++) {
-      if (sinkLabels[m] === btName || sinkLabels[m].indexOf(btName) !== -1 || btName.indexOf(sinkLabels[m]) !== -1)
+      if (labelsMatch(sinkLabels[m], btName))
         return batterySnapshot(sinkLabel, bFraction, false, false)
     }
   }
@@ -392,11 +435,11 @@ function findOutputBattery(bluetoothDevices, upowerDevices, sink) {
     var label = friendlyDeviceLabel(u.model || "") || sinkLabel
     if (mac && macFromNativePath(u.nativePath) === mac)
       return batterySnapshot(label, fraction, charging, fullyCharged)
-    if (!nameMatch && upowerTypeIsAudioBattery(u.type)) {
+    if (!nameMatch && nameMatchAllowed && upowerTypeIsAudioBattery(u.type)) {
       var model = normalizedLabel(u.model || "")
       if (model.length < 3) continue
       for (var k = 0; k < sinkLabels.length; k++) {
-        if (sinkLabels[k] === model || sinkLabels[k].indexOf(model) !== -1 || model.indexOf(sinkLabels[k]) !== -1) {
+        if (labelsMatch(sinkLabels[k], model)) {
           nameMatch = batterySnapshot(label, fraction, charging, fullyCharged)
           break
         }
@@ -508,10 +551,14 @@ if (typeof module !== "undefined") {
     isUntypedSource: isUntypedSource,
     availableDevices: availableDevices,
     isBluetoothSinkNode: isBluetoothSinkNode,
+    bluetoothSinkStep: bluetoothSinkStep,
+    versionTagFromManifest: versionTagFromManifest,
     macKey: macKey,
     macFromBluezAudioName: macFromBluezAudioName,
     macFromNativePath: macFromNativePath,
     batteryFractionFrom: batteryFractionFrom,
+    normalizedLabel: normalizedLabel,
+    sinkMayHaveBattery: sinkMayHaveBattery,
     findOutputBattery: findOutputBattery,
     batteryAlertLevel: batteryAlertLevel,
     batteryGlyph: batteryGlyph,

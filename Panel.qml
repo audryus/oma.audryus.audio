@@ -10,6 +10,7 @@ import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
+import "Shared.js" as Shared
 
 Panel {
   id: root
@@ -508,14 +509,14 @@ Panel {
     // Match the old Waybar pulseaudio glyph set. The Material Design speaker
     // icons render visually smaller in JetBrainsMono Nerd Font.
     //
-    // Device-type glyphs (headphones, external Bluetooth speaker) win over the
-    // volume-level glyph; everything else keeps the volume-level icon. The
-    // headphone check comes first, so a Bluetooth headset shows as headphones
-    // rather than as a plain speaker.
+    // Muted wins over everything, so the bar always shows a muted output.
+    // Otherwise device-type glyphs (headphones, external Bluetooth speaker)
+    // win over the volume-level glyph. The headphone check comes first, so a
+    // Bluetooth headset shows as headphones rather than as a plain speaker.
     if (!sink || !sink.audio) return ""
+    if (outputMuted) return ""
     if (isHeadphones(sink)) return "󰋋"
     if (Model.isBluetoothSinkNode(sink)) return "󰓃"
-    if (outputMuted) return ""
     var v = volume === undefined ? outputVolume : volume
     if (v >= 0.67) return ""
     if (v >= 0.34) return ""
@@ -767,9 +768,7 @@ Panel {
   Component.onCompleted: {
     root.resolveVolumeSink()
     root.refreshBatterySink()
-    // Devices already connected at shell start are recorded, so booting does
-    // not steal the output; only devices that appear afterwards auto-switch.
-    root.bluetoothSeen = root.bluetoothSinkNames()
+    root.seedBluetoothSeen()
   }
 
   // ---- Bluetooth auto-switch ----
@@ -778,7 +777,10 @@ Panel {
   // that disconnects and reconnects re-triggers the switch. A freshly appeared
   // node may not be bound yet (no PwNode.audio), so the switch waits on a short
   // retry timer instead of firing in the binding itself.
-  property var bluetoothSeen: null
+  //
+  // The seen-list lives in Shared.js, not here: the bar is built once per
+  // monitor, and with a list per instance every bar would switch on its own.
+  // With one list, the first instance to notice a sink claims it.
   property string pendingBluetoothSinkName: ""
   property int pendingBluetoothSinkTries: 0
 
@@ -793,25 +795,29 @@ Panel {
     return names
   }
 
+  // Devices already connected when the shell starts are recorded, so a
+  // restart does not steal the output. Only after PipeWire's initial sync:
+  // before it, Pipewire.nodes is still empty, so every connected device would
+  // look new a moment later and be switched to.
+  function seedBluetoothSeen() {
+    if (!Pipewire.ready || Shared.getBluetoothSeen() !== null) return
+    Shared.setBluetoothSeen(bluetoothSinkNames())
+  }
+
+  Connections {
+    target: Pipewire
+    function onReadyChanged() { root.seedBluetoothSeen() }
+  }
+
   function watchBluetoothConnections() {
-    if (bluetoothSeen === null) return
-    var names = bluetoothSinkNames()
-    var kept = []
-    for (var i = 0; i < names.length; i++)
-      if (bluetoothSeen.indexOf(names[i]) >= 0) kept.push(names[i])
-    for (var j = 0; j < names.length; j++) {
-      if (kept.indexOf(names[j]) >= 0) continue
-      // A device PipeWire did not have before: remember it (so this does not
-      // re-fire every node change) and switch to it once it is usable.
-      bluetoothSeen = kept.concat([names[j]])
-      if (pendingBluetoothSinkName !== names[j]) {
-        pendingBluetoothSinkName = names[j]
-        pendingBluetoothSinkTries = 0
-        bluetoothAutoSwitchTimer.restart()
-      }
-      return
-    }
-    bluetoothSeen = kept
+    var step = Model.bluetoothSinkStep(Shared.getBluetoothSeen(), bluetoothSinkNames())
+    if (step.seen === null) return
+    // Recorded before switching, so this does not re-fire on every node change.
+    Shared.setBluetoothSeen(step.seen)
+    if (step.added === "" || pendingBluetoothSinkName === step.added) return
+    pendingBluetoothSinkName = step.added
+    pendingBluetoothSinkTries = 0
+    bluetoothAutoSwitchTimer.restart()
   }
 
   function tryBluetoothAutoSwitch() {
@@ -829,6 +835,12 @@ Panel {
       return
     }
     pendingBluetoothSinkName = ""  // Vanished before it became usable.
+  }
+
+  FileView {
+    id: manifestFile
+    path: decodeURIComponent(String(Qt.resolvedUrl("manifest.json")).replace(/^file:\/\//, ""))
+    printErrors: false
   }
 
   Timer {
@@ -857,7 +869,8 @@ Panel {
     // one slot (horizontal bars only, like the power widget's percentage).
     // The bar itself stays icons-only: the numeric percentage lives in
     // the tooltip on hover, and on the device's row inside the panel.
-    labelText: root.outputBattery && !root.vertical ? Model.batteryGlyph(root.outputBattery) : ""
+    // Panel (unlike BarWidget) has no `vertical` property, so ask the bar.
+    labelText: root.outputBattery && !(root.bar && root.bar.vertical) ? Model.batteryGlyph(root.outputBattery) : ""
     tooltipText: root.outputBatteryTooltip
     onPressed: function(b) {
       if (b === Qt.RightButton) root.toggleAllMuted()
@@ -991,11 +1004,12 @@ Panel {
                 }
 
                 // Fork marker: keeps this build distinguishable from the
-                // built-in omarchy.audio panel. Keep in sync with the version
-                // in manifest.json.
+                // built-in omarchy.audio panel. Read from manifest.json, so
+                // it always shows the version actually installed.
                 Text {
                   id: versionTag
-                  text: "v1.0.0 · audryus"
+                  visible: text !== ""
+                  text: Model.versionTagFromManifest(manifestFile.text())
                   textFormat: Text.PlainText
                   color: Qt.darker(root.bar.foreground, 1.4)
                   font.family: root.bar.fontFamily
