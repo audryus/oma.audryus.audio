@@ -221,6 +221,15 @@ Panel {
   readonly property var outputBattery: Model.findOutputBattery(bluetoothDevices, upowerDevices, batterySink || sink)
   readonly property string outputBatteryTooltip: Model.batteryTooltipText(
     outputBattery, Commons.I18n.formatNumber(outputBattery ? outputBattery.percent : 0), Commons.I18n.t)
+  // The bar icon follows a detected battery: theme urgent (red) at 20%
+  // or below, theme warning (yellow) at 50% or below, and the normal bar
+  // foreground above that -- and whenever no battery is reported.
+  readonly property color outputBatteryColor: {
+    var level = Model.batteryAlertLevel(outputBattery)
+    if (level === "urgent") return root.bar ? root.bar.urgent : Commons.Color.urgent
+    if (level === "warning") return Commons.Color.warning
+    return root.barForeground
+  }
   // A virtual source is untyped in Quickshell (see Model.isUntypedSource), so
   // its volume and mute go through wpctl (UntypedInput), and the panel shows no
   // level meter for it: Quickshell's peak monitor takes typed nodes only.
@@ -841,6 +850,7 @@ Panel {
     width: implicitWidth
     height: implicitHeight
     bar: root.bar
+    foreground: root.outputBatteryColor
     text: root.outputIcon()
     // Charge of the current output device when it reports one, as the
     // power widget's battery glyph in this button's label, widening the

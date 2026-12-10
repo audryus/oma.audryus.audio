@@ -434,6 +434,18 @@ function batteryLabelText(battery, percentText) {
   return glyph + " " + String(percentText) + "%"
 }
 
+// Bar icon alert level for a battery reading: "urgent" at 20% or below,
+// "warning" at 50% or below, otherwise "ok" (including no reading).
+// The panel maps these to the theme's urgent/warning colors.
+function batteryAlertLevel(battery) {
+  if (!battery) return "ok"
+  var percent = Number(battery.percent)
+  if (!isFinite(percent)) return "ok"
+  if (percent <= 20) return "urgent"
+  if (percent <= 50) return "warning"
+  return "ok"
+}
+
 function batteryTooltipText(battery, percentText, tr) {
   var t = typeof tr === "function" ? tr : function (key, english) { return english }
   if (!battery) return ""
@@ -501,6 +513,7 @@ if (typeof module !== "undefined") {
     macFromNativePath: macFromNativePath,
     batteryFractionFrom: batteryFractionFrom,
     findOutputBattery: findOutputBattery,
+    batteryAlertLevel: batteryAlertLevel,
     batteryGlyph: batteryGlyph,
     batteryLabelText: batteryLabelText,
     batteryTooltipText: batteryTooltipText
